@@ -43,19 +43,25 @@ import { Upgrade } from "./levelup";
 import { loadVoices } from "./sound";
 
 type RenderingContext = CanvasRenderingContext2D;
-type GameState = "playing" | "levelup";
+type GameState = "playing" | "levelup" | "defeat";
 
 const upgradeLabelSize = 8;
 export const upgradeLabelFont = `${upgradeLabelSize}px "Dogica Pixel", monospace`;
 
 const enemySpawnStages = [
-  { time: 15, interval: 3, runner: 0, gargoyle: 0, hulk: 0 },
-  { time: 30, interval: 2.8, runner: 0.1, gargoyle: 0.05, hulk: 0 },
-  { time: 60, interval: 2.4, runner: 0.15, gargoyle: 0.15, hulk: 0.05 },
-  { time: 120, interval: 1.9, runner: 0.2, gargoyle: 0.2, hulk: 0.1 },
-  { time: 180, interval: 1.5, runner: 0.2, gargoyle: 0.25, hulk: 0.2 },
-  { time: 240, interval: 1.4, runner: 0.2, gargoyle: 0.25, hulk: 0.25 },
+  { time: 15, interval: 2.8, runner: 0, gargoyle: 0, hulk: 0 },
+  { time: 30, interval: 2.4, runner: 0.15, gargoyle: 0.05, hulk: 0 },
+  { time: 60, interval: 1.72, runner: 0.23, gargoyle: 0.11, hulk: 0.14 },
+  { time: 120, interval: 1.04, runner: 0.24, gargoyle: 0.18, hulk: 0.23 },
+  { time: 180, interval: 0.77, runner: 0.22, gargoyle: 0.23, hulk: 0.26 },
+  { time: 240, interval: 0.55, runner: 0.22, gargoyle: 0.28, hulk: 0.28 },
+  { time: 300, interval: 0.4, runner: 0.2, gargoyle: 0.3, hulk: 0.3 },
+  { time: 360, interval: 0.29, runner: 0.18, gargoyle: 0.4, hulk: 0.3 },
+  { time: 420, interval: 0.25, runner: 0.16, gargoyle: 0.45, hulk: 0.32 },
+  { time: 480, interval: 0.22, runner: 0.15, gargoyle: 0.47, hulk: 0.33 },
 ];
+
+const xpCostGrowth = 4;
 
 export class GameScene implements Scene {
   private readonly world = new World();
@@ -67,6 +73,7 @@ export class GameScene implements Scene {
   private readonly grassSprite = new OrbSprite("assets/Ground-1.png");
   private readonly groundSprite = new OrbSprite("assets/Ground-2.png");
   private readonly orbSprite = new OrbSprite("assets/Orb-Empty.png");
+  private readonly defeatSprite = new OrbSprite("assets/Itisover.png");
 
   private readonly voicePlayer = loadVoices();
 
@@ -130,6 +137,8 @@ export class GameScene implements Scene {
       case "playing":
         this.updateGameplay(dt);
         break;
+      case "defeat":
+        break;
     }
   }
 
@@ -161,7 +170,7 @@ export class GameScene implements Scene {
 
     this.xp -= this.nextLevelXp;
     this.nextLevelXp += this.xpCostIncrease;
-    this.xpCostIncrease += 1;
+    this.xpCostIncrease += xpCostGrowth;
     this.upgradeChoices = null;
     this.state = "playing";
   }
@@ -169,13 +178,13 @@ export class GameScene implements Scene {
   private applyUpgrade(name: Upgrade["name"], rank: number): void {
     switch (name) {
       case "Hurl Speed":
-        this.fireballInterval *= 0.9;
+        this.fireballInterval *= 0.86;
         break;
       case "Piercing":
         // New fireballs read the upgrade rank when they spawn.
         break;
       case "Skeleton Frequency":
-        this.minionInterval -= 0.5;
+        this.minionInterval -= 0.6;
         break;
       case "Skeleton Quality":
         this.upgradeSkeletons(rank);
@@ -239,6 +248,11 @@ export class GameScene implements Scene {
     this.moveEnemies(dt);
     this.moveMinions(dt);
     this.updateProjectiles(dt);
+
+    if (this.world.get(this.tower, Health)!.hp === 0) {
+      this.state = "defeat";
+      this.playVoice("itsover");
+    }
   }
 
   private removeDeadEnemies(): void {
@@ -700,6 +714,7 @@ export class GameScene implements Scene {
     //this.renderHealthBars(ctx);
     //this.renderAttackCooldowns(ctx);
     this.renderHud(ctx);
+    if (this.state === "defeat") this.renderDefeat(ctx);
   }
 
   private renderHealthBars(ctx: RenderingContext): void {
@@ -753,6 +768,12 @@ export class GameScene implements Scene {
   }
 
   private renderHud(ctx: RenderingContext): void {
+    const towerHealth = this.world.get(this.tower, Health)!;
+    ctx.fillStyle = "#172036";
+    ctx.fillRect(256, 24, 32, 4);
+    ctx.fillStyle = "#fb7185";
+    ctx.fillRect(257, 25, Math.round(30 * towerHealth.percentage), 2);
+
     // the mana-filled orb represents the XP
     const xpPercentToNextLevel =
       this.availableUpgrades.length === 0
@@ -798,6 +819,22 @@ export class GameScene implements Scene {
       });
       ctx.restore();
     }
+  }
+
+  private renderDefeat(ctx: RenderingContext): void {
+    ctx.save();
+    ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+    ctx.fillRect(0, 0, this.width, this.height);
+    this.defeatSprite.render(
+      ctx,
+      (this.width - this.defeatSprite.width) / 2,
+      (this.height - this.defeatSprite.height) / 2,
+    );
+    ctx.font = upgradeLabelFont;
+    ctx.fillStyle = "white";
+    ctx.textAlign = "center";
+    ctx.fillText("Reload to retry", this.width / 2, this.height / 2 + 12);
+    ctx.restore();
   }
 
   private playVoice(name: string): void {
