@@ -13,6 +13,7 @@ import {
   Destination,
   Health,
   Projectile,
+  Piercing,
   Movement,
   Attack,
   Jitter,
@@ -47,6 +48,15 @@ type GameState = "playing" | "levelup";
 const upgradeLabelSize = 8;
 export const upgradeLabelFont = `${upgradeLabelSize}px "Dogica Pixel", monospace`;
 
+const enemySpawnStages = [
+  { time: 15, interval: 3, runner: 0, gargoyle: 0, hulk: 0 },
+  { time: 30, interval: 2.8, runner: 0.1, gargoyle: 0.05, hulk: 0 },
+  { time: 60, interval: 2.4, runner: 0.15, gargoyle: 0.15, hulk: 0.05 },
+  { time: 120, interval: 1.9, runner: 0.2, gargoyle: 0.2, hulk: 0.1 },
+  { time: 180, interval: 1.5, runner: 0.2, gargoyle: 0.25, hulk: 0.2 },
+  { time: 240, interval: 1.4, runner: 0.2, gargoyle: 0.25, hulk: 0.25 },
+];
+
 export class GameScene implements Scene {
   private readonly world = new World();
 
@@ -62,20 +72,40 @@ export class GameScene implements Scene {
 
   private state: GameState = "playing";
   private elapsed = 0;
-  private difficultyLevel = 0;
   private fireballTimer = 0;
   private fireballInterval = 1.5;
-  private fireballPierce = 0;
   private enemyTimer = 0;
-  private enemyInterval = 3;
   private minionTimer = 0;
   private minionInterval = 5;
+  private skeletonHealthBonus = 0;
+  private skeletonDamageBonus = 0;
   private xp = 0;
   private nextLevelXp = 5;
+  private xpCostIncrease = 3;
   private upgradeChoices: Upgrade[] | null = null;
   private readonly upgradeLevels = new Map<Upgrade["name"], number>();
-
-  private enemySpawnChances = new Map<EnemySpawner, number>();
+  private availableUpgrades: Upgrade[] = [
+    {
+      name: "Hurl Speed",
+      sprite: new OrbSprite("assets/Upgrade-Fireball.png"),
+      maxRank: 4,
+    },
+    {
+      name: "Piercing",
+      sprite: new OrbSprite("assets/Upgrade-Fireball.png"),
+      maxRank: 2,
+    },
+    {
+      name: "Skeleton Frequency",
+      sprite: new OrbSprite("assets/Upgrade-Skeleton.png"),
+      maxRank: 5,
+    },
+    {
+      name: "Skeleton Quality",
+      sprite: new OrbSprite("assets/Upgrade-Skeleton.png"),
+      maxRank: 3,
+    },
+  ];
 
   constructor(
     private readonly width: number,
@@ -120,28 +150,56 @@ export class GameScene implements Scene {
     });
     if (!choice) return;
 
-    this.applyUpgrade(choice.name);
-    this.upgradeLevels.set(choice.name, this.getUpgradeLevel(choice.name) + 1);
-    this.nextLevelXp = this.nextLevelXp * 1.5; // TODO: Find better algorithm
-    this.xp = 0;
+    const rank = this.getUpgradeLevel(choice.name) + 1;
+    this.applyUpgrade(choice.name, rank);
+    this.upgradeLevels.set(choice.name, rank);
+    if (rank === choice.maxRank) {
+      this.availableUpgrades = this.availableUpgrades.filter(
+        (upgrade) => upgrade !== choice,
+      );
+    }
+
+    this.xp -= this.nextLevelXp;
+    this.nextLevelXp += this.xpCostIncrease;
+    this.xpCostIncrease += 1;
     this.upgradeChoices = null;
     this.state = "playing";
   }
 
-  private applyUpgrade(name: string): void {
+  private applyUpgrade(name: Upgrade["name"], rank: number): void {
     switch (name) {
       case "Hurl Speed":
         this.fireballInterval *= 0.9;
         break;
       case "Piercing":
+        // New fireballs read the upgrade rank when they spawn.
         break;
       case "Skeleton Frequency":
+        this.minionInterval -= 0.5;
         break;
       case "Skeleton Quality":
+        this.upgradeSkeletons(rank);
         break;
       default:
         throw new Error(`unknown upgrade name: "${name}"`);
     }
+  }
+
+  private upgradeSkeletons(rank: number): void {
+    if (rank === 2) {
+      this.skeletonHealthBonus += 1;
+      this.world.each([Minion, Health], (_, _minion, health) => {
+        health.increase(1);
+      });
+      return;
+    }
+
+    this.skeletonDamageBonus += 1;
+    this.world.each([Minion], (entity, minion) => {
+      minion.attackStrength += 1;
+      const attack = this.world.get(entity, Attack);
+      if (attack) attack.damage += 1;
+    });
   }
 
   getUpgradeLevel(name: Upgrade["name"]): number {
@@ -165,13 +223,13 @@ export class GameScene implements Scene {
     this.removeDeadEnemies();
     this.removeDeadMinions();
 
-    if (this.xp >= this.nextLevelXp) {
-      this.upgradeChoices = this.rollUpgrades();
+    if (this.availableUpgrades.length > 0 && this.xp >= this.nextLevelXp) {
+      this.upgradeChoices = shuffle([...this.availableUpgrades]).slice(0, 3);
       this.state = "levelup";
       return;
     }
 
-    this.increaseDifficulty(dt);
+    this.elapsed += dt;
     this.spawnMinions(dt);
     this.spawnEnemies(dt);
     this.spawnFireballs(dt);
@@ -181,90 +239,6 @@ export class GameScene implements Scene {
     this.moveEnemies(dt);
     this.moveMinions(dt);
     this.updateProjectiles(dt);
-  }
-
-  private increaseDifficulty(dt: number) {
-    this.elapsed += dt;
-
-    if (this.difficultyLevel === 0 && this.elapsed >= 30) {
-      this.difficultyLevel += 1;
-      this.enemyInterval = 2.8;
-      this.enemySpawnChances = new Map([
-        [spawnOrk, 0.85],
-        [spawnRunner, 0.1],
-        [spawnGargoyle, 0.05],
-      ]);
-    }
-
-    if (this.difficultyLevel === 1 && this.elapsed >= 60) {
-      this.difficultyLevel += 1;
-      this.enemyInterval = 2.4;
-      this.enemySpawnChances = new Map([
-        [spawnOrk, 0.65],
-        [spawnRunner, 0.15],
-        [spawnGargoyle, 0.15],
-        [spawnHulk, 0.5],
-      ]);
-    }
-
-    if (this.difficultyLevel === 2 && this.elapsed >= 2 * 60) {
-      this.difficultyLevel += 1;
-      this.enemyInterval = 1.9;
-      this.enemySpawnChances = new Map([
-        [spawnOrk, 0.5],
-        [spawnRunner, 0.2],
-        [spawnGargoyle, 0.2],
-        [spawnHulk, 0.1],
-      ]);
-    }
-
-    if (this.difficultyLevel === 3 && this.elapsed >= 3 * 60) {
-      this.difficultyLevel += 1;
-      this.enemyInterval = 1.5;
-      this.enemySpawnChances = new Map([
-        [spawnOrk, 0.35],
-        [spawnRunner, 0.2],
-        [spawnGargoyle, 0.25],
-        [spawnHulk, 0.2],
-      ]);
-    }
-
-    if (this.difficultyLevel === 4 && this.elapsed >= 4 * 60) {
-      this.difficultyLevel += 1;
-      this.enemyInterval = 1.4;
-      this.enemySpawnChances = new Map([
-        [spawnOrk, 0.3],
-        [spawnRunner, 0.2],
-        [spawnGargoyle, 0.25],
-        [spawnHulk, 0.25],
-      ]);
-    }
-  }
-
-  private allUpgrades(): Upgrade[] {
-    return [
-      {
-        name: "Hurl Speed",
-        sprite: new OrbSprite("assets/Upgrade-Fireball.png"),
-      },
-      {
-        name: "Piercing",
-        sprite: new OrbSprite("assets/Upgrade-Fireball.png"),
-      },
-      {
-        name: "Skeleton Frequency",
-        sprite: new OrbSprite("assets/Upgrade-Skeleton.png"),
-      },
-      {
-        name: "Skeleton Quality",
-        sprite: new OrbSprite("assets/Upgrade-Skeleton.png"),
-      },
-    ];
-  }
-
-  private rollUpgrades(): Upgrade[] {
-    const allUpgradesRandomized = shuffle(this.allUpgrades());
-    return allUpgradesRandomized.slice(0, 3);
   }
 
   private removeDeadEnemies(): void {
@@ -311,7 +285,7 @@ export class GameScene implements Scene {
 
   private killEnemy(e: Entity): void {
     const xpDonation = this.world.get(e, XpDonor);
-    if (xpDonation) {
+    if (xpDonation && this.availableUpgrades.length > 0) {
       this.xp += xpDonation.xp;
     }
     this.world.each(
@@ -335,19 +309,40 @@ export class GameScene implements Scene {
   private spawnMinions(dt: number): void {
     this.minionTimer += dt;
     if (this.minionTimer >= this.minionInterval) {
-      spawnSkeleton(this.world);
-      this.minionTimer = 0;
+      spawnSkeleton(
+        this.world,
+        this.skeletonHealthBonus,
+        this.skeletonDamageBonus,
+      );
+      this.minionTimer -= this.minionInterval;
     }
   }
 
   private spawnEnemies(dt: number): void {
+    const nextIndex = enemySpawnStages.findIndex(
+      ({ time }) => time > this.elapsed,
+    );
+    const fromIndex =
+      nextIndex < 0 ? enemySpawnStages.length - 1 : Math.max(0, nextIndex - 1);
+    const from = enemySpawnStages[fromIndex];
+    const to = enemySpawnStages[nextIndex] ?? from;
+    const progress =
+      from === to ? 0 : (this.elapsed - from.time) / (to.time - from.time);
+    const interpolate = (start: number, end: number) =>
+      start + (end - start) * progress;
+    const interval = interpolate(from.interval, to.interval);
+
     this.enemyTimer += dt;
-    if (this.enemyTimer >= this.enemyInterval) {
-      const chance = Math.random();
-      const spawn = chooseEnemySpawningFunction(chance, this.enemySpawnChances);
-      spawn(this.world);
-      this.enemyTimer = 0;
-    }
+    if (this.enemyTimer < interval) return;
+
+    const chances = new Map<EnemySpawner, number>([
+      [spawnRunner, interpolate(from.runner, to.runner)],
+      [spawnGargoyle, interpolate(from.gargoyle, to.gargoyle)],
+      [spawnHulk, interpolate(from.hulk, to.hulk)],
+    ]);
+    const spawn = chooseEnemySpawningFunction(Math.random(), chances);
+    spawn(this.world);
+    this.enemyTimer -= interval;
   }
 
   private spawnFireballs(dt: number): void {
@@ -370,19 +365,21 @@ export class GameScene implements Scene {
         const aim = this.world.has(target.entity, Halted)
           ? target.position
           : this.getFireballAim(sourcePosition, target.entity, target.position);
-        spawnProjectile(
+        const fireball = spawnProjectile(
           this.world,
           sourcePosition.x,
           sourcePosition.y,
           aim.x,
           aim.y,
         );
+        const pierce = this.getUpgradeLevel("Piercing");
+        if (pierce > 0) this.world.add(fireball, new Piercing(pierce));
         if (Math.random() >= 0.9) {
           this.playVoice("fireball");
         }
       }
 
-      this.fireballTimer = 0;
+      this.fireballTimer -= this.fireballInterval;
     }
   }
 
@@ -612,11 +609,15 @@ export class GameScene implements Scene {
   }
 
   private updateProjectiles(dt: number): void {
-    const enemies: Array<{ position: Position; health: Health }> = [];
+    const enemies: Array<{
+      entity: Entity;
+      position: Position;
+      health: Health;
+    }> = [];
     this.world.each(
       [Enemy, Position, Health],
-      (_, _enemy, position, health) => {
-        enemies.push({ position, health });
+      (entity, _enemy, position, health) => {
+        enemies.push({ entity, position, health });
       },
     );
 
@@ -627,7 +628,7 @@ export class GameScene implements Scene {
         const dy = destination.y - position.y;
         const distance = Math.hypot(dx, dy);
         const step = movement.speed * dt;
-        const arrived = step >= distance;
+        let arrived = step >= distance;
         if (arrived) {
           position.x = destination.x;
           position.y = destination.y;
@@ -637,24 +638,45 @@ export class GameScene implements Scene {
           position.y += dy * fraction;
         }
 
-        let hit: Health | undefined;
-        if (projectile.target === undefined) {
-          hit = enemies.find(
-            (enemy) =>
-              enemy.health.hp > 0 &&
-              Math.hypot(
-                enemy.position.x - position.x,
-                enemy.position.y - position.y,
-              ) < 4,
-          )?.health;
-        } else if (arrived) {
-          hit = this.world.get(projectile.target, Health);
+        if (projectile.target !== undefined) {
+          if (arrived) {
+            this.world.get(projectile.target, Health)?.reduce(projectile.damage);
+            this.defer(() => this.world.destroy(entity));
+          }
+          return;
         }
 
-        hit?.reduce(projectile.damage);
-        if (hit || arrived) {
-          this.defer(() => this.world.destroy(entity));
+        const piercing = this.world.get(entity, Piercing);
+        for (const enemy of enemies) {
+          if (
+            enemy.health.hp <= 0 ||
+            piercing?.hitEnemies.has(enemy.entity) ||
+            Math.hypot(
+              enemy.position.x - position.x,
+              enemy.position.y - position.y,
+            ) >= 4
+          ) {
+            continue;
+          }
+
+          enemy.health.reduce(projectile.damage);
+          if (!piercing || piercing.remaining === 0) {
+            this.defer(() => this.world.destroy(entity));
+            return;
+          }
+
+          if (piercing.hitEnemies.size === 0) {
+            // After its first hit, the fireball follows the enemy's lane.
+            destination.x = 0;
+            destination.y = enemy.position.y;
+            position.y = destination.y;
+            arrived = position.x <= destination.x;
+          }
+          piercing.hitEnemies.add(enemy.entity);
+          piercing.remaining -= 1;
         }
+
+        if (arrived) this.defer(() => this.world.destroy(entity));
       },
     );
   }
@@ -732,7 +754,10 @@ export class GameScene implements Scene {
 
   private renderHud(ctx: RenderingContext): void {
     // the mana-filled orb represents the XP
-    const xpPercentToNextLevel = this.xp / this.nextLevelXp;
+    const xpPercentToNextLevel =
+      this.availableUpgrades.length === 0
+        ? 1
+        : Math.min(1, this.xp / this.nextLevelXp);
     const manaBars = Math.ceil(6 * xpPercentToNextLevel);
     ctx.fillStyle = "#0dbcfc";
     ctx.fillRect(281, 43 + 6 - manaBars, 8, manaBars);

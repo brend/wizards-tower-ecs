@@ -84,6 +84,12 @@ export class Projectile {
   ) {}
 }
 
+export class Piercing {
+  readonly hitEnemies = new Set<Entity>();
+
+  constructor(public remaining: number) {}
+}
+
 export class FireballHurler {}
 
 export class Attack {

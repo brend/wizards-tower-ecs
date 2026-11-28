@@ -95,13 +95,17 @@ export function spawnGargoyle(world: World): Entity {
   );
 }
 
-export function spawnSkeleton(world: World): Entity {
+export function spawnSkeleton(
+  world: World,
+  healthBonus = 0,
+  damageBonus = 0,
+): Entity {
   return world.create(
     new Sprite("assets/Skeleton.png", 2),
     new Position(260, 126),
-    new Health(2),
+    new Health(2 + healthBonus),
     new Animated(),
-    new Minion(1, 2),
+    new Minion(1 + damageBonus, 2),
     new Movement(-16),
   );
 }
